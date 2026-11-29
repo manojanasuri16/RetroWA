@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" baseProfile="tiny" width="48" height="48" viewBox="0 0 48 48">
+  <rect width="48" height="48" fill="#075E54"/>
+  <circle cx="24" cy="22" r="17" fill="#25D366"/>
+  <polygon points="10,42 13,30 22,36" fill="#25D366"/>
+  <rect x="18" y="10" width="12" height="24" fill="#111"/>
+  <rect x="20" y="12" width="8" height="8" fill="#DCF8C6"/>
+  <rect x="20" y="23" width="2" height="2" fill="#fff"/>
+  <rect x="23" y="23" width="2" height="2" fill="#fff"/>
+  <rect x="26" y="23" width="2" height="2" fill="#fff"/>
+  <rect x="20" y="27" width="2" height="2" fill="#fff"/>
+  <rect x="23" y="27" width="2" height="2" fill="#fff"/>
+  <rect x="26" y="27" width="2" height="2" fill="#fff"/>
+</svg>

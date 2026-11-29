@@ -1,0 +1,5 @@
+Emoji images in emoji16_*.png and emoji32_c.png are Twemoji
+(https://github.com/twitter/twemoji), Copyright Twitter, Inc and other
+contributors, licensed under CC-BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Resized and pre-blended on
+RetroWA's background colours by tools/make_emoji.py (adapted from RetroTele).

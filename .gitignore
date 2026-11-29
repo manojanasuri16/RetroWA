@@ -1,0 +1,4 @@
+relay/
+*.pyc
+.DS_Store
+pys60/tools/ptools

@@ -1,0 +1,6 @@
+cert/
+build/
+dist/
+*.pem
+*.pyc
+retrowa_log*.txt
