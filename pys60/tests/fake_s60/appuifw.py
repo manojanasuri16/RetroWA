@@ -32,14 +32,32 @@ def _answer(kind, prompt):
     return a
 
 
+auto_cancel = [0]          # 1: an unexpected dialog is cancelled instead of failing
+
+
 def query(prompt, kind, initial=None):
+    if auto_cancel[0] and not answers:
+        asked.append(("query", prompt))
+        return None
     return _answer("query", prompt)
+
+
+last_items = [None]
+popups = []                # (title, items) of every popup
 
 
 def popup_menu(items, title=u""):
     for i in items:
         assert isinstance(i, unicode), repr(i)
-    return _answer("popup_menu", title)
+    last_items[0] = list(items)
+    popups.append((title, list(items)))
+    if auto_cancel[0] and not answers:
+        asked.append(("popup_menu", title))
+        return None
+    a = _answer("popup_menu", title)
+    if isinstance(a, tuple) and a[0] == "label":
+        return list(items).index(a[1])
+    return a
 
 
 class Canvas(object):

@@ -616,9 +616,8 @@ class Draw:
         g.rectangle((0, 0, w, TOP), fill=C["bg"])
         self.text(g, 10, 25, title, C["title"], "head")
         icon(g, "dots", w - 18, 10, C["text"])
-        icon(g, "camera", w - 46, 10, C["text"], C["bg"])
         if self.lost or self.net_err:
-            g.ellipse((w - 62, 15, w - 56, 21), fill=C["red"])
+            g.ellipse((w - 34, 15, w - 28, 21), fill=C["red"])
 
     def draw_nav(self, g, w, h):
         y = h - NAV_H
@@ -646,7 +645,6 @@ class Draw:
                 f = "smallb"
             lw = self.tw(label, f)
             self.text(g, cx - lw / 2, y + 40, label, col, f)
-            g.text((cx + 15, y + 22), key, fill=C["chip_line"], font=font("small"))
             i = i + 1
 
     def draw_chats(self, g, w, h):
@@ -1077,13 +1075,15 @@ class Draw:
         vh = bottom - top
         self.layout_all(w)
         n = len(self.msgs)
-        if n and self.msel >= n:
-            self.msel = n - 1
+        if self.msel > n or self.msel < 0:
+            self.msel = n
         maxtop = self.mtotal - vh
         if maxtop < 0:
             maxtop = 0
-        if self.follow and n:
-            self.msel = n - 1
+        if self.follow or self.msel >= n:
+            # the input bar is selected: show the newest messages
+            self.follow = 1
+            self.msel = n
             self.mtop = maxtop
         elif self.mfit and n:
             self.mfit = 0
@@ -1117,7 +1117,7 @@ class Draw:
             bh = self.mhs[i]
             if y + bh > top and y < bottom:
                 self.vis.append(i)
-                if i == self.msel and not self.follow_hidden():
+                if i == self.msel:
                     g.rectangle((0, y - 2, w, y + bh + 2), fill=C["hl"])
                 self.draw_bubble(g, m, w, y, i == self.msel)
             i = i + 1
@@ -1171,7 +1171,10 @@ class Draw:
             g.line((w - 63, y + 10, w - 70, y + 17), outline=C["sub"], width=2)
             y = y + REPLY_H
         py = h - INPUT_H + 4
-        rrect(g, 4, py, w - 46, h - 4, 17, C["input"])
+        if self.screen == "conv" and self.msel >= len(self.msgs):
+            rframe(g, 3, py - 1, w - 45, h - 3, 18, C["green"], C["input"])
+        else:
+            rrect(g, 4, py, w - 46, h - 4, 17, C["input"])
         icon(g, "emoji", 12, py + 9, C["sub"])
         hint = u"Message"
         col = C["sub"]

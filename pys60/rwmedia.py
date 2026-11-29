@@ -4,8 +4,8 @@
 # videos (176x144 3GP from /video, opened in the phone's player), sending
 # files with POST /upload (streamed in chunks, with progress), recording voice
 # notes (audio.Sound.record), taking photos (camera module), the file picker
-# (folder walking adapted from RetroTele's filepick.py) and sending the GPS
-# location (only if the positioning module exists).
+# (folder walking adapted from RetroTele's filepick.py). Sending a GPS
+# location was removed in 0.4.0 (it needs a GPS fix and phone setup).
 # Python 2.2: no conditional expressions, sorted(), enumerate(); ASCII only.
 import os
 import sys
@@ -637,24 +637,18 @@ class Media:
         self.busy = u"Sending..."
         self.request("upload", params, ok, bad, None, 0, 60, 0, 1, (path, size, prog))
 
+    def attach_items(self):
+        """The Attach submenu of a chat (Options > Attach)."""
+        return [(u"Photo from gallery", lambda self=self: self.pick_file("photo")),
+                (u"Take a photo", self.start_cam),
+                (u"Record voice note", self.start_rec),
+                (u"Voice recording file", lambda self=self: self.pick_file("voice")),
+                (u"Video", lambda self=self: self.pick_file("video")),
+                (u"Document", lambda self=self: self.pick_file("any"))]
+
     def attach(self):
-        if self.jid is None:
-            return
-        items = [(u"Photo from gallery", lambda self=self: self.pick_file("photo")),
-                 (u"Take a photo", self.start_cam),
-                 (u"Record voice note", self.start_rec),
-                 (u"Voice recording from a file", lambda self=self: self.pick_file("voice")),
-                 (u"Video", lambda self=self: self.pick_file("video")),
-                 (u"Document (any file)", lambda self=self: self.pick_file("any"))]
-        if self.has_positioning():
-            items.append((u"My location (GPS)", self.send_location))
-        labels = []
-        for l, f in items:
-            labels.append(l)
-        import appuifw
-        i = appuifw.popup_menu(labels, u"Attach")
-        if i is not None and i >= 0:
-            items[i][1]()
+        if self.jid is not None:
+            self.choose(u"Attach", self.attach_items())
 
     def picked(self, path, mode):
         """A file chosen in the picker for mode photo/voice/video/any."""
@@ -939,83 +933,6 @@ class Media:
                 pass
         self.cam = None
         self.back_to_conv()
-
-    # ------------------------------------------------------------ location
-
-    def has_positioning(self):
-        try:
-            import positioning
-            return 1
-        except:
-            return 0
-
-    def send_location(self):
-        import appuifw
-        try:
-            import positioning
-            positioning.select_module(positioning.default_module())
-            positioning.set_requestors([{"type": "service", "format": "application",
-                                         "data": "RetroWA"}])
-        except:
-            appuifw.note(u"GPS is not available: " + to_u(str(sys.exc_info()[1])), "error")
-            return
-        jid = self.jid
-        st = {"done": 0}
-        self.busy = u"Finding your location..."
-        self.redraw()
-
-        def stop(st=st):
-            st["done"] = 1
-            try:
-                positioning.stop_position()
-            except:
-                pass
-
-        def cb(ev, self=self, jid=jid, st=st, stop=stop):
-            if st["done"]:
-                return
-            try:
-                p = ev["position"]
-                lat = p["latitude"]
-                lon = p["longitude"]
-            except:
-                return
-            if lat != lat or lon != lon:      # NaN: no fix yet
-                return
-            stop()
-            self.busy = u""
-            self.later(0, lambda self=self, jid=jid, lat=lat, lon=lon:
-                       self.send_location_to(jid, lat, lon))
-
-        def give_up(self=self, st=st, stop=stop):
-            if not st["done"]:
-                stop()
-                self.busy = u""
-                self.flash(u"No GPS fix, location not sent")
-        try:
-            positioning.position(course=0, satellites=0, callback=cb, interval=1000000)
-        except:
-            self.busy = u""
-            appuifw.note(u"GPS failed: " + to_u(str(sys.exc_info()[1])), "error")
-            return
-        self.later(90, give_up)
-
-    def send_location_to(self, jid, lat, lon):
-        import appuifw
-        label = appuifw.query(u"Label (optional, e.g. Home)", "text")
-        if label is None:
-            label = u""
-
-        def ok(body, self=self):
-            good, v = rwproto.parse_ok(body)
-            if good:
-                self.flash(u"Location sent")
-                self.load_new()
-            else:
-                self.flash(u"Not sent: " + to_u(v))
-        self.request("location", [("jid", jid), ("lat", "%.6f" % lat), ("lon", "%.6f" % lon),
-                                  ("label", label)], ok)
-
 
 def pick_size(sizes):
     """640x480 if the camera offers it, else the smallest at least 640 wide,

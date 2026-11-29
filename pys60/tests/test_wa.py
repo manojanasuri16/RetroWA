@@ -131,7 +131,8 @@ try:
     app.canvas.keys[key_codes.EKeySelect]()
     check(app.screen == "conv" and app.jid == "15550001111@s.whatsapp.net", "select opens the chat")
     check(net.run_until(lambda: len(app.msgs) == 30, 5), "30 newest messages loaded")
-    check(app.msgs[-1].text == u"See you at 6? ?" and app.msel == 29, "newest at the bottom, selected")
+    check(app.msgs[-1].text == u"See you at 6? ?" and app.msel == 30,
+          "newest at the bottom, input bar selected (0.4)")
     check(net.run_until(lambda: [l for l in relay_log() if l.startswith("read jid=15550001111")], 3),
           "chat marked read on the relay")
     tx = texts(app)
@@ -150,7 +151,11 @@ try:
     check([l for l in relay_log() if l.find("before=") >= 0], "older page asked with before=")
     check(app.msgs[0].text.startswith(u"Message number 0"), "oldest message first")
 
-    # reply
+    # reply (0.4: Down to the input bar, then Select writes)
+    for i in range(60):
+        if app.follow:
+            break
+        app.canvas.keys[key_codes.EKeyDownArrow]()
     appuifw.answers.append(u"Hello from the N79 \u00e9")
     app.canvas.keys[key_codes.EKeySelect]()
     check(app.msgs[-1].me and app.msgs[-1].status == 0, "reply shown at once as pending")
@@ -158,7 +163,7 @@ try:
           "reply sent, gets the relay id")
     check([l for l in relay_log() if l.startswith("send ") and l.find("Hello from the N79") >= 0],
           "relay got the text")
-    check(app.follow and app.msel == len(app.msgs) - 1, "view follows the newest message")
+    check(app.follow and app.msel == len(app.msgs), "view follows the newest message")
     n0 = len(app.msgs)
     check(net.run_for(1.0) or len(app.msgs) == n0, "own message not duplicated by the poll event")
 
@@ -186,8 +191,8 @@ try:
           "toast for a message in another chat")
 
     # back, group chat, thumbnails and saving media
-    app.canvas.keys[key_codes.EKeyLeftArrow]()
-    check(app.screen == "chats", "left goes back to the chat list")
+    appuifw.app.exit_key_handler()
+    check(app.screen == "chats", "Back (right softkey) goes back to the chat list")
     net.run_until(lambda: not app.chats_busy, 3)
     app.csel = [c.jid for c in app.chats].index("120363000000001@g.us")
     app.open_chat()
@@ -197,7 +202,7 @@ try:
     check([o for o in app.canvas.last.ops if o[0] == "blit"], "thumbnail blitted")
     app.msel = [m.id for m in app.msgs].index("IMG1")
     app.follow = 0
-    appuifw.answers.append(1)          # popup: Save to card
+    appuifw.answers.extend([("label", u"More"), ("label", u"Save to card")])
     app.canvas.keys[key_codes.EKeySelect]()
     path = rw.MEDIA_DIRS[0] + "IMG1.jpg"
     check(net.run_until(lambda: os.path.exists(path), 5), "media saved as IMG1.jpg")
@@ -256,7 +261,7 @@ try:
     import rwemoji, camera, e32
     ASSETS = os.path.join(HERE, "..", "assets") + "/"
     THUMBS_UP = "\xf0\x9f\x91\x8d"
-    check(rw.VERSION == u"0.3.0", "version 0.3.0")
+    check(rw.VERSION == u"0.4.0", "version 0.4.0")
 
     # parsing of the RW/2 fields
     rm = rp.parse_msgs("a1\t0\t5\t3\tLeo\tt\thi\tq9\tSam: hello\t" + THUMBS_UP + "2 \xe2\x9d\xa41\tsef\t\n"
@@ -323,8 +328,13 @@ try:
     check(net4.run_until(lambda: app.tab == 3 and not app.chats_busy and len(app.chats) == 1 and
                          app.chats[0].group, 3), "Groups chip")
     app.canvas.keys[key_codes.EKeyRightArrow]()
+    check(app.tab == 3 and app.screen == "chats", "right on the last chip stays there (0.4)")
+    for i in range(3):
+        app.canvas.keys[key_codes.EKeyLeftArrow]()
     check(net4.run_until(lambda: app.tab == 0 and not app.chats_busy and len(app.chats) == 5, 3),
-          "chips wrap round to All")
+          "left back to All")
+    app.canvas.keys[key_codes.EKeyLeftArrow]()
+    check(app.tab == 0, "left on the first chip stays there")
     app.canvas.keys[key_codes.EKeyUpArrow]()
     check(app.cfocus == "arch", "up from the first chat selects the Archived row")
     app.canvas.keys[key_codes.EKeyUpArrow]()
@@ -334,18 +344,18 @@ try:
     check(net4.run_until(lambda: app.in_arch and not app.chats_busy and app.chats and
                          app.chats[0].name == u"Old Landlord", 3), "Archived row opens the archived chats")
     check(u"Archived" in texts(app) and u"Updates" not in texts(app), "archived list has its own header")
-    app.canvas.keys[key_codes.EKeyLeftArrow]()
+    appuifw.app.exit_key_handler()
     check(net4.run_until(lambda: not app.in_arch and not app.chats_busy and len(app.chats) == 5, 3),
-          "left goes back from Archived")
-    app.canvas.keys[key_codes.EKey3]()
+          "Back leaves Archived")
+    app.statuses()
     check(net4.run_until(lambda: app.screen == "list" and app.btab == 1 and len(app.lst["rows"]) == 2, 3),
-          "key 3: Updates tab with statuses")
+          "Options > Updates lists statuses")
     check(u"Status" in texts(app) and u"Updates" in texts(app), "Updates tab drawn")
-    app.canvas.keys[key_codes.EKey9]()
+    app.calls_tab()
     check(app.btab == 2 and app.lst["title"] == u"Calls" and
-          [t for t in texts(app) if t.find(u"not supported") >= 0], "key 9: Calls tab says calls are unsupported")
-    app.canvas.keys[key_codes.EKey1]()
-    check(app.screen == "chats" and app.btab == 0, "key 1: back to Chats")
+          [t for t in texts(app) if t.find(u"not supported") >= 0], "Options > Calls says calls are unsupported")
+    appuifw.app.exit_key_handler()
+    check(app.screen == "chats" and app.btab == 0, "Back from Calls: the chat list")
     net4.run_until(lambda: not app.chats_busy, 3)
     # ticks for our own last message in the list
     check(net4.run_until(lambda: app.lastinfo.has_key("120363000000001@g.us"), 4), "last message info fetched")
@@ -365,26 +375,31 @@ try:
     check(net4.run_until(lambda: [l for l in relay_log() if l.startswith("presence jid=15550001111")], 3),
           "presence subscribed")
 
-    # action menu: quick reaction
-    app.canvas.keys[key_codes.EKeyRightArrow]()
-    check(app.screen == "msgmenu" and u"Reply" in texts(app) and u"Forward" in texts(app),
-          "right opens the action menu")
-    labels = [i[0] for i in app.mm["items"]]
-    check(u"Star" not in labels and u"Unstar" in labels and u"Edit" not in labels, "actions fit the message")
+    # 0.4: Up from the input bar selects the newest message; Select opens its action list
+    app.canvas.keys[key_codes.EKeyUpArrow]()
+    check(app.msel == len(app.msgs) - 1 and app.sel_msg() is last, "up selects the newest message")
+    appuifw.answers.append(("label", u"React"))
+    app.canvas.keys[key_codes.EKeySelect]()
+    check(appuifw.last_items[0][:5] == [u"Reply", u"React", u"Copy", u"Forward", u"Delete"] and
+          appuifw.last_items[0][-1] == u"More", "action list: Reply, React, Copy, Forward, Delete, More")
+    top, more = app.msg_actions(last)
+    labels = [i[0] for i in more]
+    check(u"Unstar" in labels and u"Star" not in labels and u"Edit" not in labels and u"Info" not in labels,
+          "More fits the message (no Edit/Info on theirs)")
+    check(app.screen == "grid" and app.grid["cells"][0] == rwemoji.index_of(0x1F44D), "React: quick reactions first")
     app.canvas.keys[key_codes.EKeySelect]()
     check(net4.run_until(lambda: [l for l in relay_log() if l.startswith("react ") and
                                   l.find(THUMBS_UP.decode("utf-8").encode("utf-8")) >= 0], 3),
           "quick reaction sent")
     check(net4.run_until(lambda: [e for e, n in app.msgs[-1].reacts if n == 1] and
                          len(app.msgs[-1].reacts) == 1, 4), "reaction refreshed from the relay")
+    check(app.screen == "conv" and app.msel == len(app.msgs) - 1, "back in the chat on the same message")
 
     # reply with quote
-    app.open_msgmenu(app.msgs[-1])
-    app.canvas.keys[key_codes.EKeyDownArrow]()
-    check(app.mm["sel"] == 1 and app.mm["items"][0][0] == u"Reply", "down moves to Reply")
-    appuifw.answers.append(u"Yes, 6 is fine")
+    appuifw.answers.extend([("label", u"Reply"), u"Yes, 6 is fine"])
     app.canvas.keys[key_codes.EKeySelect]()
     check(app.msgs[-1].me and app.msgs[-1].qtext.find(u"See you") >= 0, "reply shows the quote at once")
+    check(app.follow and app.msel == len(app.msgs), "after sending the view sticks to the newest")
     check(net4.run_until(lambda: [l for l in relay_log() if l.startswith("send ") and
                                   l.find("quote=" + last.id) >= 0], 3), "reply sent with &quote=")
     check(net4.run_until(lambda: not app.msgs[-1].id.startswith("local"), 3), "reply got its id")
@@ -399,7 +414,8 @@ try:
     app.copy_text(mine)
     check(app.clipboard == u"Yes, 6:30 is fine", "copy text")
     app.show_conv()
-    check([m for m in appuifw.app.menu if m[0] == u"Paste"], "Paste in the menu after copying")
+    check([m for m in appuifw.app.menu if m[0] == u"More" and [x for x in m[1] if x[0] == u"Paste"]],
+          "Paste in Options > More after copying")
     appuifw.answers.append(lambda p: u"pasted")
     app.paste()
     check(net4.run_until(lambda: [l for l in relay_log() if l.startswith("send ") and l.find("text=pasted") >= 0],
@@ -468,7 +484,7 @@ try:
     check(camera.taken and camera.taken[-1] == ("JPEG_Exif", (640, 480)), "photo taken at 640x480 JPEG")
     check(net4.run_until(lambda: [l for l in relay_log() if l.startswith("upload ") and
                                   l.find("name=photo.jpg") >= 0], 5), "camera photo sent")
-    check(not app.has_positioning(), "no positioning module: no location item")
+    check(u"My location (GPS)" not in [i[0] for i in app.attach_items()], "no GPS item (removed in 0.4)")
 
     # media in Mia's chat
     app.back()
@@ -514,8 +530,10 @@ try:
     check(appuifw.notes[-1][1].find(u"Berlin Hbf") >= 0, "location shown")
     check([m for m in app.msgs if m.has("p") and m.lay[7]["card"] == "poll"], "poll shown read-only")
     check([m for m in app.msgs if m.lay[7]["link"] == u"https://example.com/n79"], "link found in text")
-    app.open_link(u"https://example.com/n79")
-    check(e32.started and e32.started[-1][1].find(u"example.com") >= 0, "link opened in the browser")
+    lk = [m for m in app.msgs if m.lay[7]["link"]][0]
+    check(u"Copy link" in [i[0] for i in app.msg_actions(lk)[1]], "link: Copy link under More")
+    app.copy_link(u"https://example.com/n79")
+    check(app.clipboard == u"https://example.com/n79", "link copied")
 
     # emoji grid: send an emoji
     app.emoji_send()
@@ -627,6 +645,8 @@ try:
     app.canvas.keys[key_codes.EKeySelect]()
     check(rwui.C["bg"] == dark_bg and rwemoji.THEME[0] == "d", "back to the dark theme")
     app.list_back()
+    app.bottom_tab(0)          # 0.4: Back returned to the last chat; go to the list
+    net4.run_until(lambda: not app.chats_busy, 3)
     n0 = len(appuifw.notes)
     relay_get("_inject?type=msg&jid=15550001111@s.whatsapp.net&text=Popup%20please")
     check(net4.run_until(lambda: [x for x in appuifw.notes[n0:] if x[1].find(u"Popup please") >= 0], 5),
