@@ -843,8 +843,6 @@ class Media:
     # ------------------------------------------------------------ camera
 
     def start_cam(self):
-        if self.jid is None:
-            return
         self.cam = {"frame": None, "err": u""}
         try:
             import camera
@@ -910,7 +908,24 @@ class Media:
             cap = appuifw.query(u"Caption", "text")
             if cap is None:
                 return
+        if self.jid is None:
+            self.photo_to_chat(path, cap)
+            return
         self.upload(path, "image", cap, "photo.jpg")
+
+    def photo_to_chat(self, path, cap):
+        """A photo taken from the chat list: choose the chat to send it to."""
+        chats = self.tab_cache.get("all") or self.chats
+        rows = []
+        for c in chats:
+            rows.append({"t": c.name, "s": c.last, "av": c, "jid": c.jid})
+
+        def pick(r, self=self, path=path, cap=cap):
+            if r is None:
+                return
+            self.open_jid(r["jid"], r["t"])
+            self.upload(path, "image", cap, "photo.jpg")
+        self.show_list(u"Send photo to...", rows, pick, self.back_to_conv, u"Choose a chat")
 
     def stop_cam(self):
         if self.cam is not None:

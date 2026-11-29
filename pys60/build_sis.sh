@@ -30,8 +30,8 @@ cp launcher.py build/app/default.py
 cp retrowa.py build/app/rwa_app.py
 cp $MODULES build/app/
 # emoji sheets (Twemoji, CC-BY 4.0) and their index, next to the modules
-cp assets/emoji.txt assets/emoji16_*.png assets/emoji32_c.png assets/TWEMOJI-LICENSE.txt build/app/
-$PY $ENS py2sis --uid=0xE7A3D5F0 --appname=RetroWA --version=$VERSION \
+cp assets/emoji.txt assets/emoji16_*.png assets/emoji24_*.png assets/TWEMOJI-LICENSE.txt build/app/
+$PY $ENS py2sis --uid=0xE7A3D5F2 --appname=RetroWA --version=$VERSION \
   --caption=RetroWA --shortcaption=RetroWA --vendor=RetroWA --icon=icon.svg \
   --caps=NetworkServices+LocalServices+ReadUserData+WriteUserData+UserEnvironment+Location \
   --heapsize=4k,16M --drive=C \

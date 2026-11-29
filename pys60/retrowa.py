@@ -31,7 +31,7 @@ import rwmedia
 from rwproto import to_u, to_b
 from rwui import DOT
 
-VERSION = u"0.2.1"   # build_sis.sh reads this; bump on every change
+VERSION = u"0.3.0"   # build_sis.sh reads this; bump on every change
 APP = u"RetroWA"
 CFG_DIR = "C:\\Data\\retrowa\\"
 MEDIA_DIRS = ["E:\\Images\\RetroWA\\", "C:\\Data\\Images\\RetroWA\\"]
@@ -51,7 +51,7 @@ def _asset_dirs():
     except:
         pass
     for drv in ["C", "E"]:
-        out.append(drv + ":\\private\\e7a3d5f0\\")
+        out.append(drv + ":\\private\\e7a3d5f2\\")
     return out
 
 
@@ -249,7 +249,7 @@ class PhoneNet:
 
 # ---------------------------------------------------------------- settings
 
-CFG_ORDER = ["url", "tok", "apid", "notify", "beep", "dl", "font", "emoji"]
+CFG_ORDER = ["url", "tok", "apid", "notify", "beep", "dl", "font", "emoji", "theme"]
 
 
 def load_cfg():
@@ -329,10 +329,8 @@ def emoji_utf8(cp):
 
 
 class App(rwui.Draw, rwmedia.Media):
-    TABS = [("all", u"All"), ("unread", u"Unread"), ("groups", u"Groups"),
-            ("archived", u"Archived"), ("starred", u"Starred")]
-    TAB_EMPTY = [u"No chats yet", u"No unread chats", u"No groups", u"No archived chats",
-                 u"No chats with starred messages"]
+    CHIPS = [("all", u"All"), ("unread", u"Unread"), ("fav", u"Favourites"),
+             ("groups", u"Groups")]
     QUICK = QUICK
 
     def __init__(self, net=None):
@@ -343,6 +341,7 @@ class App(rwui.Draw, rwmedia.Media):
         self.version = VERSION
         self.cfg = load_cfg()
         rwemoji.set_font_size(to_int(self.cfg.get("font", "1"), 1))
+        rwui.set_theme(self.cfg.get("theme", "d"))
         rwemoji.enable(self.cfg.get("emoji", "1") != "0")
         for d in ASSET_DIRS:
             if rwemoji.load(d):
@@ -356,7 +355,21 @@ class App(rwui.Draw, rwmedia.Media):
         self.net_err = u""
         self.lost = 0            # long poll failing
         self.chats = []
-        self.tab = 0
+        self.tab = 0                 # filter chip
+        self.btab = 0                # bottom tab: chats, updates, calls
+        self.in_arch = 0             # showing the Archived chats
+        self.arch_n = 0
+        self.cfocus = None           # None, "search" or "arch" (rows above the chats)
+        self.lastinfo = {}           # jid -> (ts, from me, status) of the last message
+        self.li_busy = 0
+        self.li_fail = {}
+        self.members_line = u""
+        self.call_log = []           # (name, ts, jid) of WhatsApp calls received
+        self.st_rows = []
+        self.st_latest = 0
+        self.st_seen = 0
+        self.wall = None
+        self.av_under = 0
         self.tab_cache = {}
         self.seen_unread = {}
         self.chats_busy = 0
@@ -729,6 +742,8 @@ class App(rwui.Draw, rwmedia.Media):
             here = (e.jid == self.jid and self.jid is not None)
             if t == "msg":
                 need_chats = 1
+                if self.lastinfo.has_key(e.jid):
+                    del self.lastinfo[e.jid]
                 if here and self.in_conv():
                     cur = 1
             elif t in ("chat", "read", "group"):
@@ -930,7 +945,72 @@ class App(rwui.Draw, rwmedia.Media):
     # ------------------------------------------------------------ chats
 
     def tab_key(self):
-        return self.TABS[self.tab][0]
+        if self.in_arch:
+            return "archived"
+        return self.CHIPS[self.tab][0]
+
+    def show_arch_row(self):
+        return (not self.in_arch and self.tab == 0 and self.arch_n > 0 and
+                self.screen == "chats")
+
+    def load_arch_count(self):
+        if self.pending("chats", [("n", "50"), ("filter", "archived")]):
+            return
+
+        def ok(body, self=self):
+            n = len(rwproto.parse_chats(body))
+            if n != self.arch_n:
+                self.arch_n = n
+                self.redraw()
+        self.request("chats", [("n", "50"), ("filter", "archived")], ok, self.ignore)
+
+    def status_new(self):
+        return self.st_latest > self.st_seen
+
+    def load_statuses(self, then=None):
+        def ok(body, self=self, then=then):
+            self.st_rows = rwproto.parse_statuses(body)
+            for jid, name, n, ts in self.st_rows:
+                if ts > self.st_latest:
+                    self.st_latest = ts
+            if then is not None:
+                then()
+            self.redraw()
+        self.request("statuses", [], ok, self.ignore)
+
+    def want_lastinfo(self):
+        """Fetches the newest message of visible chats (one at a time) so the
+        rows can show our ticks and 'You: ' like WhatsApp."""
+        if self.li_busy or self.screen != "chats":
+            return
+        for i in self.cvis:
+            if i >= len(self.chats):
+                continue
+            c = self.chats[i]
+            li = self.lastinfo.get(c.jid)
+            if (li is None or li[0] < c.ts - 2) and self.li_fail.get(c.jid) != c.ts:
+                self.li_busy = 1
+                jid = c.jid
+                ts = c.ts
+
+                def ok(body, self=self, jid=jid, ts=ts):
+                    self.li_busy = 0
+                    ms = rwproto.parse_msgs(body)
+                    if ms:
+                        m = ms[-1]
+                        self.lastinfo[jid] = (m.ts, m.me, m.status)
+                        if m.ts < ts - 2:
+                            self.li_fail[jid] = ts
+                    else:
+                        self.li_fail[jid] = ts
+                    self.redraw()
+
+                def bad(msg, self=self, jid=jid, ts=ts):
+                    self.li_busy = 0
+                    self.li_fail[jid] = ts
+                self.later(0.05, lambda self=self, jid=jid, ok=ok, bad=bad:
+                           self.request("msgs", [("jid", jid), ("n", "1")], ok, bad))
+                return
 
     def load_chats(self, notify=0):
         if self.chats_busy:
@@ -954,6 +1034,8 @@ class App(rwui.Draw, rwmedia.Media):
         if filt != "all":
             params.append(("filter", filt))
         self.request("chats", params, ok, bad)
+        if filt == "all":
+            self.load_arch_count()
 
     def got_chats(self, new, notify):
         if notify:
@@ -964,6 +1046,8 @@ class App(rwui.Draw, rwmedia.Media):
                     break
         for c in new:
             self.seen_unread[c.jid] = c.unread
+        if not self.st_rows and not self.pending("statuses"):
+            self.later(1, self.load_statuses)
         sel = None
         if self.csel < len(self.chats):
             sel = self.chats[self.csel].jid
@@ -980,13 +1064,78 @@ class App(rwui.Draw, rwmedia.Media):
         self.redraw()
 
     def switch_tab(self, d):
-        n = len(self.TABS)
+        n = len(self.CHIPS)
         self.tab = (self.tab + d + n) % n
         self.csel = 0
         self.ctop = 0
+        self.cfocus = None
         self.chats = self.tab_cache.get(self.tab_key(), [])
         self.redraw()
         self.load_chats()
+
+    def open_archived(self):
+        self.in_arch = 1
+        self.cfocus = None
+        self.csel = 0
+        self.ctop = 0
+        self.chats = self.tab_cache.get("archived", [])
+        self.show_chats(1)
+        self.load_chats()
+
+    def close_archived(self):
+        self.in_arch = 0
+        self.csel = 0
+        self.ctop = 0
+        self.chats = self.tab_cache.get(self.tab_key(), [])
+        self.show_chats()
+        self.load_chats()
+
+    def bottom_tab(self, i):
+        """1 Chats, 3 Updates, 9 Calls (the bottom navigation)."""
+        if i == 0:
+            self.btab = 0
+            self.lst = None
+            self.lst_stack = []
+            self.in_arch = 0
+            self.show_chats()
+            self.load_chats()
+        elif i == 1:
+            self.statuses()
+        else:
+            self.calls_tab()
+
+    def calls_tab(self):
+        self.btab = 2
+        rows = []
+        now = int(time.time())
+        i = len(self.call_log) - 1
+        while i >= 0:
+            who, ts, jid = self.call_log[i]
+            grp = "0"
+            if jid[-5:] == "@g.us":
+                grp = "1"
+            rows.append({"t": who, "s": u"Incoming WhatsApp call " + DOT + u" " +
+                         rwproto.short_time(ts, now, self.off), "jid": jid, "in_call": 1,
+                         "av": rwproto.Chat([jid, to_b(who), "0", "0", "", grp])})
+            i = i - 1
+        self.lst_stack = []
+        self.lst = None
+        self.show_list(u"Calls", rows, lambda r, self=self: r and self.open_jid(r["jid"],
+                                                                                r["t"]),
+                       lambda self=self: self.bottom_tab(0), u"", None,
+                       u"No calls yet",
+                       [(u"Message the caller", lambda self=self: self.list_key("select")),
+                        (u"Chats (1)", lambda self=self: self.bottom_tab(0)),
+                        (u"Updates (3)", lambda self=self: self.bottom_tab(1)),
+                        (u"Settings", self.settings), (u"Exit", self.quit)])
+        self.lst["nav"] = 2
+        self.lst["note"] = (u"WhatsApp calls are not supported yet. Calls you receive "
+                            u"pop up so you can reject them, and are listed here.")
+        self.redraw()
+
+    def camera_to_chat(self):
+        """The camera icon of the chat list: take a photo, then pick the chat."""
+        self.start_cam()
 
     def sel_chat(self):
         if self.csel < len(self.chats):
@@ -1022,12 +1171,16 @@ class App(rwui.Draw, rwmedia.Media):
         self.loading = 1
         self.show_conv()
         jid = c.jid
+        self.members_line = u""
+        if c.group:
+            self.load_members(jid)
 
         def ok(body, self=self, jid=jid):
             if jid != self.jid:
                 return
             self.loading = 0
             self.msgs, n = rwproto.merge_msgs([], rwproto.parse_msgs(body))
+            self.note_last()
             self.follow = 1
             if self.want_msg is not None:
                 self.select_id(self.want_msg)
@@ -1045,6 +1198,30 @@ class App(rwui.Draw, rwmedia.Media):
             self.mark_read()
         if not c.group:
             self.fire("presence", [("jid", jid), ("on", "1")])
+
+    def load_members(self, jid):
+        def ok(body, self=self, jid=jid):
+            if jid != self.jid:
+                return
+            d, mem = rwproto.parse_kv(body)
+            names = []
+            you = 0
+            for mj, mn, role in mem:
+                if mj.split("@")[0] == self.me:
+                    you = 1
+                    continue
+                names.append(mn or u"+" + to_u(mj.split("@")[0]))
+            if you:
+                names.append(u"You")
+            self.members_line = u", ".join(names)
+            self.redraw()
+        self.request("chatinfo", [("jid", jid)], ok, self.ignore)
+
+    def note_last(self):
+        """Remembers the newest message of the open chat for the chat list."""
+        if self.jid is not None and self.msgs:
+            m = self.msgs[-1]
+            self.lastinfo[self.jid] = (m.ts, m.me, m.status)
 
     def open_jid(self, jid, name=u""):
         c = self.find_chat(jid)
@@ -1091,6 +1268,7 @@ class App(rwui.Draw, rwmedia.Media):
                     incoming = incoming + 1
             self.msgs, n = rwproto.merge_msgs(self.msgs, new)
             self.msgs = rwproto.trim_msgs(self.msgs, 0)
+            self.note_last()
             if self.follow:
                 self.msel = len(self.msgs) - 1
             if incoming:
@@ -1221,6 +1399,7 @@ class App(rwui.Draw, rwmedia.Media):
                     m.id = v
                 if m.status == 0:
                     m.status = 1
+                self.note_last()
             else:
                 m.status = 9
                 self.flash(u"Not sent: " + to_u(v))
@@ -2014,28 +2193,38 @@ class App(rwui.Draw, rwmedia.Media):
             self.flash(u"That message is older than the loaded ones")
         self.redraw()
 
-    def starred_tab(self):
-        self.tab = 4
-        self.switch_tab(0)
 
     # ------------------------------------------------------------ status updates
 
     def statuses(self):
+        """The Updates tab: status updates of your contacts."""
+        self.btab = 1
+        self.st_seen = self.st_latest
         rows = []
-        self.show_list(u"Status updates", rows, self.status_pick, self.list_back,
-                       u"Recent updates", None, u"No status updates")
+        self.lst_stack = []
+        self.lst = None
+        self.show_list(u"Updates", rows, self.status_pick, lambda self=self: self.bottom_tab(0),
+                       u"", None, u"No status updates",
+                       [(u"View status", lambda self=self: self.list_key("select")),
+                        (u"Refresh", self.statuses),
+                        (u"Chats (1)", lambda self=self: self.bottom_tab(0)),
+                        (u"Calls (9)", lambda self=self: self.bottom_tab(2)),
+                        (u"Settings", self.settings), (u"Exit", self.quit)])
         L = self.lst
+        L["nav"] = 1
+        L["section"] = u"Status"
         L["busy"] = 1
 
-        def ok(body, self=self, L=L):
+        def done(self=self, L=L):
             L["busy"] = 0
             now = int(time.time())
-            for jid, name, n, ts in rwproto.parse_statuses(body):
-                L["rows"].append({"t": name, "s": u"%d update(s) " % n + DOT + u" " +
-                                  rwproto.short_time(ts, now, self.off), "jid": jid,
+            del L["rows"][:]
+            for jid, name, n, ts in self.st_rows:
+                L["rows"].append({"t": name, "s": rwproto.short_time(ts, now, self.off) +
+                                  u" " + DOT + u" %d update(s)" % n, "jid": jid, "ring": 1,
                                   "av": rwproto.Chat([jid, to_b(name), "0", "0", "", "0"])})
-            self.redraw()
-        self.request("statuses", [], ok)
+            self.st_seen = self.st_latest
+        self.load_statuses(done)
 
     def status_pick(self, r):
         if r is None:
@@ -2059,7 +2248,6 @@ class App(rwui.Draw, rwmedia.Media):
 
     def story_back(self):
         self.story = None
-        self.set_mode("large")
         self.show_list_again()
 
     def story_step(self, d):
@@ -2197,6 +2385,9 @@ class App(rwui.Draw, rwmedia.Media):
         if not who:
             who = to_u(jid.split("@")[0])
         log("call from " + to_b(who))
+        self.call_log.append((who, int(time.time()), jid))
+        if len(self.call_log) > 30:
+            del self.call_log[0]
         self.beep()
         i = appuifw.popup_menu([u"Reject call", u"Ignore"], u"WhatsApp call: " + who[:18])
         if i == 0:
@@ -2240,8 +2431,11 @@ class App(rwui.Draw, rwmedia.Media):
         self.arm_qr_timer()
         self.redraw()
 
-    def show_chats(self):
+    def show_chats(self, keep_arch=0):
         self.stop_voice()
+        if not keep_arch:
+            self.in_arch = 0
+        self.btab = 0
         self.screen = "chats"
         self.jid = None
         self.chat = None
@@ -2251,28 +2445,38 @@ class App(rwui.Draw, rwmedia.Media):
         self.reply_to = None
         self.lst = None
         self.lst_stack = []
-        self.set_mode("large")
+        self.set_mode("full")
         a = appuifw.app
         a.title = APP
-        a.exit_key_handler = self.quit
-        a.menu = [(u"Open chat", self.open_chat),
-                  (u"Chat options...", self.chat_menu),
-                  (u"New chat", self.new_chat),
-                  (u"Search", self.search),
-                  (u"Status updates", self.statuses),
-                  (u"Starred", self.starred_tab),
-                  (u"My profile", self.my_profile),
-                  (u"Refresh", self.load_chats),
-                  (u"Settings", self.settings),
-                  (u"Linked device", self.show_link),
-                  (u"Log out of WhatsApp", self.logout),
-                  (u"About", self.about),
-                  (u"Exit", self.quit)]
+        if self.in_arch:
+            a.exit_key_handler = self.close_archived
+            a.menu = [(u"Open chat", self.open_chat),
+                      (u"Chat options...", self.chat_menu),
+                      (u"Back to chats", self.close_archived),
+                      (u"Exit", self.quit)]
+        else:
+            a.exit_key_handler = self.quit
+            a.menu = [(u"Open chat", self.open_chat),
+                      (u"New chat (0)", self.new_chat),
+                      (u"New group", self.new_group),
+                      (u"Search (*)", self.search),
+                      (u"Chat options... (#)", self.chat_menu),
+                      (u"Camera (7)", self.camera_to_chat),
+                      (u"Archived chats", self.open_archived),
+                      (u"Updates (3)", self.statuses),
+                      (u"Calls (9)", self.calls_tab),
+                      (u"My profile", self.my_profile),
+                      (u"Refresh", self.load_chats),
+                      (u"Settings", self.settings),
+                      (u"Linked device", self.show_link),
+                      (u"Log out of WhatsApp", self.logout),
+                      (u"About", self.about),
+                      (u"Exit", self.quit)]
         self.redraw()
 
     def show_conv(self):
         self.screen = "conv"
-        self.set_mode("large")
+        self.set_mode("full")
         a = appuifw.app
         a.title = APP
         a.exit_key_handler = self.back
@@ -2309,11 +2513,12 @@ class App(rwui.Draw, rwmedia.Media):
         self.show_conv()
 
     def back(self):
-        self.show_chats()
+        self.show_chats(self.in_arch)
         self.load_chats()
 
     def show_rec(self):
         self.screen = "rec"
+        self.set_mode("full")
         a = appuifw.app
         a.exit_key_handler = lambda self=self: self.stop_rec(0)
         a.menu = [(u"Stop and send", lambda self=self: self.stop_rec(1)),
@@ -2348,6 +2553,7 @@ class App(rwui.Draw, rwmedia.Media):
         if len(cells) > 1 and cells[0] == -1:
             self.grid["sel"] = 1
         self.screen = "grid"
+        self.set_mode("full")
         a = appuifw.app
         a.exit_key_handler = self.back_to_conv
         a.menu = [(u"Select", lambda self=self: self.key("select")),
@@ -2392,7 +2598,7 @@ class App(rwui.Draw, rwmedia.Media):
             self.back_to_conv()
             return
         self.screen = "list"
-        self.set_mode("large")
+        self.set_mode("full")
         a = appuifw.app
         a.exit_key_handler = L["back"]
         menu = L["menu"]
@@ -2420,6 +2626,9 @@ class App(rwui.Draw, rwmedia.Media):
 
     def list_key(self, k):
         L = self.lst
+        if L.get("nav") is not None and k in ("1", "3", "9"):
+            self.bottom_tab({"1": 0, "3": 1, "9": 2}[k])
+            return
         n = len(L["rows"])
         if k == "up" and L["sel"] > 0:
             L["sel"] = L["sel"] - 1
@@ -2449,21 +2658,23 @@ class App(rwui.Draw, rwmedia.Media):
         if c["tok"]:
             tok = u"*" * min(len(c["tok"]), 12)
         return [
-            {"t": u"Relay address", "s": to_u(c["url"] or "not set"), "icon": "setting",
+            {"t": u"Relay address", "s": to_u(c["url"] or "not set"), "icon": "link",
              "k": "relay"},
-            {"t": u"Relay token", "s": tok, "icon": "setting", "k": "relay"},
+            {"t": u"Relay token", "s": tok, "icon": "key", "k": "relay"},
             {"t": u"Notifications", "s": [u"Off", u"Banner in the app", u"Popup note"]
-             [self.notify_mode()], "icon": "setting", "k": "notify"},
+             [self.notify_mode()], "icon": "bell", "k": "notify"},
             {"t": u"Beep on new messages", "s": onoff[c.get("beep", "1") != "0"],
-             "icon": "setting", "k": "beep"},
+             "icon": "speaker", "k": "beep"},
             {"t": u"Download media previews", "s": onoff[c.get("dl", "1") != "0"],
-             "icon": "setting", "k": "dl"},
+             "icon": "down", "k": "dl"},
             {"t": u"Font size", "s": [u"Small", u"Normal", u"Large"]
-             [to_int(c.get("font", "1"), 1) % 3], "icon": "setting", "k": "font"},
-            {"t": u"Emoji pictures", "s": onoff[c.get("emoji", "1") != "0"], "icon": "setting",
+             [to_int(c.get("font", "1"), 1) % 3], "icon": "font", "k": "font"},
+            {"t": u"Emoji pictures", "s": onoff[c.get("emoji", "1") != "0"], "icon": "emoji",
              "k": "emoji"},
-            {"t": u"Wi-Fi access point", "s": u"Choose again", "icon": "setting", "k": "ap"},
-            {"t": u"About RetroWA", "s": u"Version " + VERSION, "icon": "setting",
+            {"t": u"Theme", "s": [u"Dark", u"Light"][c.get("theme", "d") == "l"],
+             "icon": "theme", "k": "theme"},
+            {"t": u"Wi-Fi access point", "s": u"Choose again", "icon": "wifi", "k": "ap"},
+            {"t": u"About RetroWA", "s": u"Version " + VERSION, "icon": "info",
              "k": "about"}]
 
     def setting_pick(self, r):
@@ -2486,6 +2697,13 @@ class App(rwui.Draw, rwmedia.Media):
             if k == "emoji":
                 rwemoji.enable(c[k] == "1")
                 self.reparse()
+        elif k == "theme":
+            t = "l"
+            if c.get("theme", "d") == "l":
+                t = "d"
+            c["theme"] = t
+            rwui.set_theme(t)
+            self.theme_changed()
         elif k == "font":
             c["font"] = str((to_int(c.get("font", "1"), 1) + 1) % 3)
             rwemoji.set_font_size(to_int(c["font"], 1))
@@ -2544,27 +2762,7 @@ class App(rwui.Draw, rwmedia.Media):
     def key(self, k):
         s = self.screen
         if s == "chats":
-            n = len(self.chats)
-            if k == "up" and self.csel > 0:
-                self.csel = self.csel - 1
-            elif k == "down" and self.csel < n - 1:
-                self.csel = self.csel + 1
-            elif k == "select":
-                self.open_chat()
-                return
-            elif k == "right":
-                self.switch_tab(1)
-                return
-            elif k == "left":
-                self.switch_tab(-1)
-                return
-            elif k == "*":
-                self.search()
-                return
-            elif k == "#":
-                self.chat_menu()
-                return
-            self.redraw()
+            self.chats_key(k)
         elif s == "conv":
             self.conv_key(k)
         elif s == "msgmenu":
@@ -2594,6 +2792,66 @@ class App(rwui.Draw, rwmedia.Media):
                 else:
                     self.check_status()
 
+    def chats_key(self, k):
+        n = len(self.chats)
+        if k == "up":
+            if self.cfocus == "search":
+                pass
+            elif self.cfocus == "arch":
+                if not self.in_arch:
+                    self.cfocus = "search"
+            elif self.csel > 0:
+                self.csel = self.csel - 1
+            elif self.show_arch_row():
+                self.cfocus = "arch"
+            elif not self.in_arch:
+                self.cfocus = "search"
+        elif k == "down":
+            if self.cfocus == "search":
+                self.cfocus = None
+                if self.show_arch_row():
+                    self.cfocus = "arch"
+                self.csel = 0
+            elif self.cfocus == "arch":
+                self.cfocus = None
+                self.csel = 0
+            elif self.csel < n - 1:
+                self.csel = self.csel + 1
+        elif k == "select":
+            if self.cfocus == "search":
+                self.search()
+            elif self.cfocus == "arch":
+                self.open_archived()
+            else:
+                self.open_chat()
+            return
+        elif k in ("right", "left"):
+            if self.in_arch:
+                if k == "left":
+                    self.close_archived()
+                return
+            d = 1
+            if k == "left":
+                d = -1
+            self.switch_tab(d)
+            return
+        elif k == "*":
+            self.search()
+            return
+        elif k == "#":
+            self.chat_menu()
+            return
+        elif k == "0":
+            self.new_chat()
+            return
+        elif k == "7":
+            self.camera_to_chat()
+            return
+        elif k in ("1", "3", "9"):
+            self.bottom_tab({"1": 0, "3": 1, "9": 2}[k])
+            return
+        self.redraw()
+
     def conv_key(self, k):
         if k == "left":
             self.back()
@@ -2607,7 +2865,10 @@ class App(rwui.Draw, rwmedia.Media):
         if k == "*":
             self.emoji_send()
             return
-        if k in ("0", "1", "3", "7", "9"):
+        if k == "7":
+            self.start_cam()
+            return
+        if k in ("0", "1", "3", "9"):
             self.reply()
             return
         if k == "select":

@@ -47,6 +47,17 @@ class Image(object):
             if d[:4] == "\x89PNG":
                 w, h = _st.unpack(">II", d[16:24])
                 return Image((w, h), path=p)
+            d = open(p, "rb").read()
+            i = 2
+            while d[:2] == "\xff\xd8" and i < len(d) - 9:
+                if d[i] != "\xff":
+                    break
+                mk = ord(d[i + 1])
+                ln = _st.unpack(">H", d[i + 2:i + 4])[0]
+                if mk in (0xC0, 0xC1, 0xC2):
+                    h, w = _st.unpack(">HH", d[i + 5:i + 9])
+                    return Image((w, h), path=p)
+                i = i + 2 + ln
         except Exception:
             pass
         return Image((40, 40), path=p)
@@ -93,5 +104,13 @@ class Image(object):
                 src = [list(source[0]), list(source[1])]
             self.ops.append(("photo", img.path, list(img.size), list(target), mask is not None,
                              src))
+        elif source is not None:
+            # part of an off-screen image (the wallpaper strip): its base colour
+            col = 0
+            if img.ops and img.ops[0][0] == "clear":
+                col = img.ops[0][1]
+            (sx, sy), (ex, ey) = source
+            tx, ty = target
+            self.ops.append(("rect", [tx, ty, tx + ex - sx, ty + ey - sy], col, None))
         else:
             self.ops.extend(img.ops)

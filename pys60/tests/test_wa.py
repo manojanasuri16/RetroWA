@@ -111,12 +111,16 @@ try:
     app = rw.App(net)
     app.start()
     check(net.run_until(lambda: app.screen == "chats" and len(app.chats) == 5, 5), "connects and loads 5 chats")
-    check(appuifw.app.screen == "large", "chat list uses the large screen")
+    check(appuifw.app.screen == "full", "chat list uses the full screen (0.3: WhatsApp layout)")
     tx = texts(app)
     check(u"Sam Carter" in tx and u"Retro Phone Club" in tx, "chat names drawn")
     check(u"See you at 6? ?" in tx, "emoji in last text drawn as ?")
     check(u"2" in tx and u"5" in tx, "unread badges drawn")
-    check(any(t.startswith(u"Dev Team") for t in tx), "tab in name shown as space")
+    app.csel = 4          # 0.3: taller WhatsApp rows, scroll to the last chat first
+    app.redraw()
+    check(any(t.startswith(u"Dev Team") for t in texts(app)), "tab in name shown as space")
+    app.csel = 0
+    app.redraw()
     check(app.chats[1].group and not app.chats[0].group, "group flag")
     check(net.run_until(lambda: app.since > 0, 3), "first poll took the head (%d)" % app.since)
 
@@ -252,7 +256,7 @@ try:
     import rwemoji, camera, e32
     ASSETS = os.path.join(HERE, "..", "assets") + "/"
     THUMBS_UP = "\xf0\x9f\x91\x8d"
-    check(rw.VERSION == u"0.2.1", "version 0.2.1")
+    check(rw.VERSION == u"0.3.0", "version 0.3.0")
 
     # parsing of the RW/2 fields
     rm = rp.parse_msgs("a1\t0\t5\t3\tLeo\tt\thi\tq9\tSam: hello\t" + THUMBS_UP + "2 \xe2\x9d\xa41\tsef\t\n"
@@ -301,24 +305,54 @@ try:
     check(net4.run_until(lambda: os.path.exists(rw.CFG_DIR + "av/" + rp.safe_name(sam.jid) + ".jpg"), 3),
           "avatar cached on disk")
 
-    # tabs
+    # 0.3: filter chips, Archived row, bottom tabs
+    check(net4.run_until(lambda: app.arch_n == 1, 3), "archived count loaded")
+    check(u"Archived" in texts(app) and u"WhatsApp" in texts(app) and u"Search" in texts(app),
+          "WhatsApp top bar, search pill and Archived row drawn")
+    check(u"Favourites" in texts(app) and u"Updates" in texts(app) and u"Calls" in texts(app),
+          "chips and bottom navigation drawn")
+    check(not [t for t in texts(app) if t.find(u"+1555") >= 0], "no phone number in the top bar")
     app.canvas.keys[key_codes.EKeyRightArrow]()
     check(app.tab == 1 and net4.run_until(lambda: [l for l in relay_log() if l.find("filter=unread") >= 0]
-                                         and not app.chats_busy, 3), "right switches to the Unread tab")
-    check(len(app.chats) == 2 and u"Unread" in texts(app), "unread tab lists 2 chats")
+                                         and not app.chats_busy, 3), "right moves to the Unread chip")
+    check(len(app.chats) == 2 and u"Archived" not in texts(app), "unread chip lists 2 chats, no Archived row")
     app.canvas.keys[key_codes.EKeyRightArrow]()
+    check(net4.run_until(lambda: app.tab == 2 and not app.chats_busy and len(app.chats) == 1 and
+                         app.chats[0].name == u"Sam Carter", 3), "Favourites chip (pinned chats)")
     app.canvas.keys[key_codes.EKeyRightArrow]()
-    check(net4.run_until(lambda: app.tab == 3 and not app.chats_busy and app.chats and
-                         app.chats[0].name == u"Old Landlord", 3), "archived tab shows the archived chat")
+    check(net4.run_until(lambda: app.tab == 3 and not app.chats_busy and len(app.chats) == 1 and
+                         app.chats[0].group, 3), "Groups chip")
     app.canvas.keys[key_codes.EKeyRightArrow]()
-    check(net4.run_until(lambda: app.tab == 4 and not app.chats_busy and len(app.chats) == 1, 3),
-          "starred tab")
-    app.canvas.keys[key_codes.EKeyRightArrow]()
-    check(net4.run_until(lambda: app.tab == 0 and not app.chats_busy and len(app.chats) == 5, 3), "back to All")
+    check(net4.run_until(lambda: app.tab == 0 and not app.chats_busy and len(app.chats) == 5, 3),
+          "chips wrap round to All")
+    app.canvas.keys[key_codes.EKeyUpArrow]()
+    check(app.cfocus == "arch", "up from the first chat selects the Archived row")
+    app.canvas.keys[key_codes.EKeyUpArrow]()
+    check(app.cfocus == "search", "up again selects the search bar")
+    app.canvas.keys[key_codes.EKeyDownArrow]()
+    app.canvas.keys[key_codes.EKeySelect]()
+    check(net4.run_until(lambda: app.in_arch and not app.chats_busy and app.chats and
+                         app.chats[0].name == u"Old Landlord", 3), "Archived row opens the archived chats")
+    check(u"Archived" in texts(app) and u"Updates" not in texts(app), "archived list has its own header")
+    app.canvas.keys[key_codes.EKeyLeftArrow]()
+    check(net4.run_until(lambda: not app.in_arch and not app.chats_busy and len(app.chats) == 5, 3),
+          "left goes back from Archived")
+    app.canvas.keys[key_codes.EKey3]()
+    check(net4.run_until(lambda: app.screen == "list" and app.btab == 1 and len(app.lst["rows"]) == 2, 3),
+          "key 3: Updates tab with statuses")
+    check(u"Status" in texts(app) and u"Updates" in texts(app), "Updates tab drawn")
+    app.canvas.keys[key_codes.EKey9]()
+    check(app.btab == 2 and app.lst["title"] == u"Calls" and
+          [t for t in texts(app) if t.find(u"not supported") >= 0], "key 9: Calls tab says calls are unsupported")
+    app.canvas.keys[key_codes.EKey1]()
+    check(app.screen == "chats" and app.btab == 0, "key 1: back to Chats")
+    net4.run_until(lambda: not app.chats_busy, 3)
+    # ticks for our own last message in the list
+    check(net4.run_until(lambda: app.lastinfo.has_key("120363000000001@g.us"), 4), "last message info fetched")
 
     # typing in the chat list
-    relay_get("_inject?type=typing&jid=15550004444@s.whatsapp.net&extra=1")
-    check(net4.run_until(lambda: app.is_typing("15550004444@s.whatsapp.net") and u"typing..." in texts(app), 3),
+    relay_get("_inject?type=typing&jid=15550002222@s.whatsapp.net&extra=1")
+    check(net4.run_until(lambda: app.is_typing("15550002222@s.whatsapp.net") and u"typing..." in texts(app), 3),
           "typing shown in the chat-list row")
 
     # conversation: quote, reactions
@@ -583,6 +617,15 @@ try:
     app.canvas.keys[key_codes.EKeySelect]()
     check(rwemoji.FONTS["text"][1] == 13, "font size small")
     app.canvas.keys[key_codes.EKeySelect]()
+    import rwui
+    dark_bg = rwui.C["bg"]
+    app.lst["sel"] = [r["k"] for r in app.lst["rows"]].index("theme")
+    app.canvas.keys[key_codes.EKeySelect]()
+    check(rwui.C["bg"] == 0xFFFFFF and rwemoji.THEME[0] == "l" and
+          open(rw.CFG_DIR + "retrowa.cfg").read().find("theme=l") >= 0, "theme switched to light and saved")
+    check([r for r in app.lst["rows"] if r["k"] == "theme" and r["s"] == u"Light"], "theme row says Light")
+    app.canvas.keys[key_codes.EKeySelect]()
+    check(rwui.C["bg"] == dark_bg and rwemoji.THEME[0] == "d", "back to the dark theme")
     app.list_back()
     n0 = len(appuifw.notes)
     relay_get("_inject?type=msg&jid=15550001111@s.whatsapp.net&text=Popup%20please")

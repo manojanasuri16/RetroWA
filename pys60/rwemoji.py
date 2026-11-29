@@ -4,9 +4,10 @@
 # have a picture for into the private-use character U+E000 + sheet index (the
 # index comes from assets/emoji.txt, loaded here). txt() draws such text: the
 # plain runs with the phone font, each emoji as a 16x16 cell blitted from a
-# sprite sheet that is pre-blended on the background it lands on ("w" white,
-# "o" outgoing bubble, "s" selected row, "h" dark green header/toast); the
-# 32 px sheet "c" (chat background) is for the reaction strip and big emoji.
+# sprite sheet that is pre-blended on the background it lands on. Sheets come
+# per theme (set_theme: "d" dark, "l" light) and role: "bg" page, "in"
+# incoming bubble, "out" outgoing bubble, "pan" panels and selected rows; the
+# 24 px sheet (panel colour) is for the reaction strip, grid and big emoji.
 # width(), fit_count(), clip() and wrap() count each emoji as EMW pixels.
 #
 # Emoji images: Twemoji by Twitter, Inc and other contributors, CC-BY 4.0
@@ -20,7 +21,25 @@ import rwproto
 BASE = rwproto.EMOJI_BASE
 END = rwproto.EMOJI_END
 EMW = 17           # advance of one emoji in a line of text
-BIG = 32           # cell size of the big sheet
+BIG = 24           # cell size of the big sheet
+THEME = ["d"]
+# old role names still accepted
+ALIAS = {"w": "bg", "o": "out", "s": "pan", "h": "bg", "t": "pan"}
+
+
+def set_theme(t):
+    if t != "l":
+        t = "d"
+    if THEME[0] != t:
+        THEME[0] = t
+        _st["sheets"] = {}
+
+
+def sheet_name(role):
+    role = ALIAS.get(role, role)
+    if THEME[0] == "l" and role == "in":
+        role = "bg"
+    return "16_" + THEME[0] + "_" + role
 COLS = 20
 
 ELL = unichr(0x2026)
@@ -251,7 +270,7 @@ def txt(g, x, y, t, fill, f, bg="w"):
     if not has_emoji(t):
         g.text((x, y), t, fill=fill, font=font(f))
         return
-    sh = sheet("16_" + bg)
+    sh = sheet(sheet_name(bg))
     for is_e, v in split_runs(t):
         if is_e:
             if sh is not None:
@@ -270,9 +289,9 @@ def txt(g, x, y, t, fill, f, bg="w"):
 
 
 def big(g, x, y, k):
-    """One emoji (sheet index k) as a 32x32 picture at (x, y), on the chat
-    background colour. Returns 0 if there is no sheet."""
-    sh = sheet("32_c")
+    """One emoji (sheet index k) as a BIG x BIG picture at (x, y), on the
+    panel colour. Returns 0 if there is no sheet."""
+    sh = sheet("24_" + THEME[0])
     if sh is None or k < 0:
         return 0
     sx = (k % COLS) * BIG
